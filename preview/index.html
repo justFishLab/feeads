@@ -268,8 +268,8 @@ async function init() {
     bow.position.set(cx, stockingTopY + 0.004, cz + rz + 0.010);
     for (const sgn of [-1, 1]) {
       const loop = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.16, 10, 28), bowMaterial);
-      loop.position.x = sgn * 0.017;
-      loop.scale.set(0.024, 0.016, 0.012);
+      loop.position.x = sgn * 0.0145;
+      loop.scale.set(0.022, 0.015, 0.012);
       loop.rotation.z = -sgn * 0.62;
       loop.castShadow = true;
       bow.add(loop);
@@ -279,9 +279,9 @@ async function init() {
     knot.castShadow = true;
     bow.add(knot);
     for (const sgn of [-1, 1]) {
-      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.009, 0.030, 16), bowMaterial);
+      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.008, 0.026, 16), bowMaterial);
       tail.scale.set(1, 1, 0.35);
-      tail.position.set(sgn * 0.011, -0.018, 0.001);
+      tail.position.set(sgn * 0.009, -0.016, 0.001);
       tail.rotation.z = Math.PI + sgn * 0.45;
       tail.castShadow = true;
       bow.add(tail);
@@ -315,25 +315,25 @@ async function init() {
       ctx.fillStyle = 'rgba(24, 16, 13, 0.84)';
     } else {
       const grad = ctx.createLinearGradient(0, 0, 0, H);
-      grad.addColorStop(0, '#a82633');
-      grad.addColorStop(0.55, '#93202c');
-      grad.addColorStop(1, '#7e1824');
+      grad.addColorStop(0, '#8f1d27');
+      grad.addColorStop(0.55, '#7c1622');
+      grad.addColorStop(1, '#63111d');
       ctx.fillStyle = grad;
     }
     ctx.fillRect(0, 0, W, H);
 
-    ctx.globalAlpha = stockingState === 'black' ? 0.08 : 0.10;
+    ctx.globalAlpha = stockingState === 'black' ? 0.05 : 0.06;
     ctx.strokeStyle = stockingState === 'black' ? '#000000' : '#2b0508';
     ctx.lineWidth = 1;
-    for (let y = 0; y < H; y += 7) {
+    for (let y = 0; y < H; y += 11) {
       ctx.beginPath();
       ctx.moveTo(0, y);
       ctx.lineTo(W, y);
       ctx.stroke();
     }
-    ctx.globalAlpha = 0.05;
+    ctx.globalAlpha = 0.03;
     ctx.strokeStyle = '#ffffff';
-    for (let x = 0; x < W; x += 9) {
+    for (let x = 0; x < W; x += 14) {
       ctx.beginPath();
       ctx.moveTo(x, 0);
       ctx.lineTo(x, H);
@@ -392,12 +392,12 @@ async function init() {
 
     if (tearAuto) {
       if (isRightLeg) {
-        eraseHole(0.5, 0.42, 0.052, 0.040, 1.7);
-        eraseRun(0.5, 0.40, 250, 10);
-        eraseHole(0.5, 0.205, 0.028, 0.024, 4.1);
+        eraseHole(0.5, 0.42, 0.038, 0.030, 1.7);
+        eraseRun(0.5, 0.40, 170, 8);
+        eraseHole(0.5, 0.205, 0.020, 0.018, 4.1);
       } else {
-        eraseHole(0.5, 0.35, 0.018, 0.022, 2.9);
-        eraseRun(0.5, 0.34, 110, 6);
+        eraseHole(0.5, 0.35, 0.014, 0.016, 2.9);
+        eraseRun(0.5, 0.34, 80, 5);
       }
     }
 
@@ -440,6 +440,7 @@ async function init() {
       cloned.transparent = true;
       cloned.opacity = stockingState === 'black' ? 0.96 : 1;
       cloned.alphaTest = 0.32;
+      cloned.side = THREE.FrontSide;
       cloned.depthWrite = true;
       cloned.needsUpdate = true;
       return cloned;
