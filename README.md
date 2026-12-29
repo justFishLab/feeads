@@ -97,7 +97,8 @@ preview/index.html                 scene Three.js untuk screenshot CI
 preview/render.mjs                 driver Playwright + server statis lokal
 package.json                       dependensi three/playwright/gltf-transform
 package-lock.json                  lockfile reproducible untuk CI
-docs/preview_front.png             preview terakhir (dari Actions/lokal)
+docs/preview_front.png             preview Three.js headless terbaru (GitHub Actions)
+docs/preview_hero.png
 docs/preview_side.png
 LICENSES/AvatarSample_B.txt        ringkasan syarat lisensi model sumber
 ```
