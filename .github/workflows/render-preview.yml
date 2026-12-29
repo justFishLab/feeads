@@ -14,9 +14,9 @@ on:
         type: string
         default: "0.78"
       include_trim:
-        description: "Ikut generate trim bulu/pita/lonceng di Blender"
+        description: "Ikut generate trim bulu/pita/lonceng di Blender (default off; hasil prosedural sebelumnya gagal QA visual)"
         type: boolean
-        default: true
+        default: false
       render_views:
         description: "Sudut preview Three.js, pisahkan koma: front,hero,side,back"
         type: string
@@ -93,7 +93,7 @@ jobs:
       - name: Siapkan aset kaki di Blender (tanpa render)
         env:
           CUT_Z: ${{ inputs.cut_z || '0.78' }}
-          INCLUDE_TRIM: ${{ inputs.include_trim || true }}
+          INCLUDE_TRIM: ${{ inputs.include_trim || false }}
         run: |
           set -uo pipefail
           export BLENDER_USER_SCRIPTS="$PWD/.cache/blender-tools"

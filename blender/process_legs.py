@@ -10,7 +10,7 @@ Env (opsional):
   INPUT_VRM         path .vrm (default: assets/source/AvatarSample_B.vrm relatif ke cwd/repo)
   OUTPUT_DIR        folder output (default: output)
   CUT_Z             tinggi potong paha dalam meter, dunia Z-up (default: 0.84)
-  INCLUDE_TRIM      1 untuk men-generate trim bulu/pita/lonceng (default: 1)
+  INCLUDE_TRIM      1 untuk men-generate trim bulu/pita/lonceng (default: 0; trim prosedural dimatikan sampai QA manual lolos)
 
 Output:
   output/legs_processed.blend   scene bersih untuk dirapikan manual di Blender
@@ -30,7 +30,7 @@ from mathutils import Vector
 # ---------------------------------------------------------------- setup
 
 CUT_Z = float(os.environ.get("CUT_Z", "0.78"))
-INCLUDE_TRIM = os.environ.get("INCLUDE_TRIM", "1") not in ("0", "false", "False", "")
+INCLUDE_TRIM = os.environ.get("INCLUDE_TRIM", "0") not in ("0", "false", "False", "")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INPUT_VRM = os.environ.get(
@@ -158,7 +158,7 @@ for side, xsign in (("R", -1), ("L", 1)):
 for ob in leg_objects:
     bm = bmesh.new()
     bm.from_mesh(ob.data)
-    top_edges = [
+    boundary_edges = [
         e
         for e in bm.edges
         if len(e.link_faces) == 1
@@ -167,11 +167,136 @@ for ob in leg_objects:
             or all((ob.matrix_world @ v.co).z < 0.22 for v in e.verts)
         )
     ]
+    top_edges = [
+        e
+        for e in boundary_edges
+        if all((ob.matrix_world @ v.co).z > CUT_Z - 0.07 for v in e.verts)
+    ]
+    foot_edges = [
+        e
+        for e in boundary_edges
+        if all((ob.matrix_world @ v.co).z < 0.22 for v in e.verts)
+    ]
     if top_edges:
         try:
             bmesh.ops.holes_fill(bm, edges=top_edges, sides=0)
         except Exception as exc:
-            print(f"[process_legs] holes_fill {ob.name} dilewati: {exc}")
+            print(f"[process_legs] holes_fill atas {ob.name} dilewati: {exc}")
+
+    # Lubang punggung kaki: jangan ditambal fan segitiga datar (terlihat seperti
+    # kertas putih). Buat cap kubah dua ring yang mengikuti loop batas.
+    if foot_edges:
+        try:
+            verts_by_index = {v.index: v for v in bm.verts}
+            graph = {}
+            for e in foot_edges:
+                a, b = e.verts[0].index, e.verts[1].index
+                graph.setdefault(a, []).append(b)
+                graph.setdefault(b, []).append(a)
+
+            visited = set()
+            components = []
+            for start_idx in graph:
+                if start_idx in visited:
+                    continue
+                stack = [start_idx]
+                comp = set()
+                visited.add(start_idx)
+                while stack:
+                    cur = stack.pop()
+                    comp.add(cur)
+                    for nb in graph.get(cur, []):
+                        if nb not in visited:
+                            visited.add(nb)
+                            stack.append(nb)
+                components.append(comp)
+
+            for comp in components:
+                adj = {i: [j for j in graph.get(i, []) if j in comp] for i in comp}
+                loop_idx = None
+                if adj and all(len(adj[i]) == 2 for i in adj):
+                    start_loop = next(iter(adj))
+                    ordered = [start_loop]
+                    prev = -1
+                    cur = start_loop
+                    valid = True
+                    while True:
+                        a, b = adj[cur]
+                        nxt = a if a != prev else b
+                        if nxt == start_loop:
+                            break
+                        ordered.append(nxt)
+                        prev, cur = cur, nxt
+                        if len(ordered) > len(adj):
+                            valid = False
+                            break
+                    if valid and len(ordered) == len(adj):
+                        loop_idx = ordered
+
+                if loop_idx is None:
+                    fallback_edges = [
+                        e for e in foot_edges
+                        if e.verts[0].index in comp and e.verts[1].index in comp
+                    ]
+                    print(f"[process_legs] foot cap {ob.name}: loop tidak teratur, fallback holes_fill ({len(fallback_edges)} edges)")
+                    bmesh.ops.holes_fill(bm, edges=fallback_edges, sides=0)
+                    continue
+
+                loop_verts = [verts_by_index[i] for i in loop_idx]
+                pts = [v.co.copy() for v in loop_verts]
+                centroid = sum(pts, Vector((0.0, 0.0, 0.0))) / len(pts)
+                lower_pts = [
+                    v.co.copy()
+                    for v in bm.verts
+                    if (ob.matrix_world @ v.co).z < 0.30
+                ]
+                interior = (
+                    sum(lower_pts, Vector((0.0, 0.0, 0.0))) / len(lower_pts)
+                    if lower_pts
+                    else centroid + Vector((0.0, 0.0, -0.10))
+                )
+
+                normal = Vector((0.0, 0.0, 0.0))
+                for i, pt in enumerate(pts):
+                    qt = pts[(i + 1) % len(pts)]
+                    normal.x += (pt.y - qt.y) * (pt.z + qt.z)
+                    normal.y += (pt.z - qt.z) * (pt.x + qt.x)
+                    normal.z += (pt.x - qt.x) * (pt.y + qt.y)
+
+                desired = centroid - interior
+                if desired.length < 1e-6:
+                    desired = Vector((0.0, -0.4, 1.0))
+                desired.normalize()
+                desired = (desired + Vector((0.0, -0.25, 0.35))).normalized()
+                if normal.length > 1e-9 and normal.normalized().dot(desired) < 0:
+                    loop_verts.reverse()
+                    pts.reverse()
+
+                inner_verts = []
+                for v in loop_verts:
+                    inner_pt = v.co.copy().lerp(centroid, 0.48) + desired * 0.009
+                    inner_verts.append(bm.verts.new(inner_pt))
+                center_vert = bm.verts.new(centroid + desired * 0.016)
+                bm.verts.ensure_lookup_table()
+
+                count = len(loop_verts)
+                for i in range(count):
+                    j = (i + 1) % count
+                    bm.faces.new((loop_verts[i], loop_verts[j], inner_verts[j], inner_verts[i]))
+                    bm.faces.new((center_vert, inner_verts[i], inner_verts[j]))
+                bm.faces.ensure_lookup_table()
+                verts_by_index = {v.index: v for v in bm.verts}
+                print(f"[process_legs] foot cap {ob.name}: loop={count} verts, desired={tuple(round(x, 3) for x in desired)}")
+        except Exception as exc:
+            print(f"[process_legs] foot cap {ob.name} gagal, fallback holes_fill: {exc}")
+            try:
+                bmesh.ops.holes_fill(bm, edges=foot_edges, sides=0)
+            except Exception as exc2:
+                print(f"[process_legs] foot holes_fill fallback {ob.name} juga gagal: {exc2}")
+    try:
+        bm.normal_update()
+    except Exception:
+        pass
     bm.to_mesh(ob.data)
     bm.free()
     ob.data.update()
@@ -232,13 +357,13 @@ def add_noise_bump(mat, scale_xyz, strength=0.25, distance=0.002):
 
 
 skin_mat = principled_material(
-    "Skin_Preview", (0.30, 0.125, 0.07), roughness=0.52, sheen=0.25, subsurface=0.18
+    "Skin_Preview", (0.25, 0.095, 0.05), roughness=0.62, sheen=0.2, subsurface=0.12
 )
 add_noise_bump(skin_mat, (60, 60, 60), strength=0.12, distance=0.001)
 stocking_mat = principled_material(
-    "Stocking_Red_Preview", (0.16, 0.004, 0.003), roughness=0.55, sheen=0.9
+    "Stocking_Red_Preview", (0.10, 0.002, 0.0015), roughness=0.74, sheen=1.0
 )
-add_noise_bump(stocking_mat, (180, 180, 420), strength=0.30, distance=0.0015)
+add_noise_bump(stocking_mat, (180, 180, 420), strength=0.18, distance=0.001)
 fur_mat = principled_material("Trim_Fur_White", (0.85, 0.83, 0.80), roughness=1.0, sheen=1.0)
 add_noise_bump(fur_mat, (90, 90, 90), strength=0.55, distance=0.008)
 bow_mat = principled_material("Bow_Red_Velvet", (0.16, 0.004, 0.003), roughness=0.7, sheen=1.0)
