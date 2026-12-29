@@ -1,0 +1,104 @@
+name: Blender render preview (legs)
+
+# Render di GitHub Actions (CPU-only, tanpa GPU):
+#   Blender headless mengimpor VRM -> crop kaki -> shell stoking -> render Cycles preview -> ekspor GLB.
+# Jalankan manual lewat tab Actions -> "Blender render preview (legs)" -> Run workflow,
+# atau otomatis setiap push yang menyentuh skrip Blender / model sumber.
+
+on:
+  workflow_dispatch:
+    inputs:
+      preview_samples:
+        description: "Sampel Cycles preview"
+        type: string
+        default: "24"
+      cut_z:
+        description: "Tinggi potong paha (meter, Z-up)"
+        type: string
+        default: "0.78"
+      render_views:
+        description: "Sudut render, pisahkan koma: front,side,back"
+        type: string
+        default: "front,side"
+  push:
+    paths:
+      - "blender/**"
+      - "assets/source/**"
+      - ".github/workflows/render-preview.yml"
+
+permissions:
+  contents: read
+
+env:
+  BLENDER_VERSION: "4.2.0"
+  VRM_ADDON_URL: "https://github.com/saturday06/VRM-Addon-for-Blender/releases/download/v4.10.8/VRM_Addon_for_Blender-4_10_8.zip"
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cache Blender + VRM addon
+        id: cache-blender
+        uses: actions/cache@v4
+        with:
+          path: .cache/blender-tools
+          key: blender-${{ env.BLENDER_VERSION }}-vrm-addon-4.10.8
+
+      - name: Siapkan Blender 4.2 + VRM addon
+        if: steps.cache-blender.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p .cache/blender-tools/addons/io_scene_vrm
+          curl -sL -o /tmp/blender.tar.xz "https://download.blender.org/release/Blender${BLENDER_VERSION%.*}/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+          tar -xf /tmp/blender.tar.xz -C .cache/blender-tools
+          mv ".cache/blender-tools/blender-${BLENDER_VERSION}-linux-x64" .cache/blender-tools/blender
+          curl -sL -o /tmp/vrm-addon.zip "$VRM_ADDON_URL"
+          python3 - <<'PY'
+          import zipfile, pathlib
+          z = zipfile.ZipFile("/tmp/vrm-addon.zip")
+          prefix = "VRM_Addon_for_Blender-release/"
+          dest = pathlib.Path(".cache/blender-tools/addons/io_scene_vrm")
+          for n in z.namelist():
+              if n.startswith(prefix) and not n.endswith("/"):
+                  rel = n[len(prefix):]
+                  if rel.startswith("documentation/"):
+                      continue
+                  target = dest / rel
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(z.read(n))
+          print("VRM addon terpasang")
+          PY
+
+      - name: Proses kaki + render preview (Blender headless)
+        run: |
+          set -uo pipefail
+          export BLENDER_USER_SCRIPTS="$PWD/.cache/blender-tools"
+          # Layout cache-blender di atas memakai folder "addons/" langsung di dalam BLENDER_USER_SCRIPTS.
+          export INPUT_VRM="$PWD/assets/source/AvatarSample_B.vrm"
+          export OUTPUT_DIR="$PWD/output"
+          export PREVIEW_SAMPLES="${{ inputs.preview_samples || '24' }}"
+          export CUT_Z="${{ inputs.cut_z || '0.78' }}"
+          export RENDER_VIEWS="${{ inputs.render_views || 'front,side' }}"
+          .cache/blender-tools/blender/blender -b --factory-startup \
+            --python blender/process_legs.py 2>&1 | tee /tmp/blender.log
+          # Blender mengembalikan exit 0 walau skrip Python gagal — periksa log & output secara eksplisit.
+          if grep -q "Traceback" /tmp/blender.log; then
+            echo "::error::Skrip Blender gagal (traceback di log)"
+            exit 1
+          fi
+          test -s output/legs.glb
+          ls -lh output/
+
+      - name: Unggah artifact preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: legs-preview
+          path: |
+            output/preview_*.png
+            output/legs.glb
+            output/legs_processed.blend
+          if-no-files-found: error

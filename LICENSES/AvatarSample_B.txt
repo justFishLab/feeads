@@ -1,0 +1,27 @@
+AvatarSample_B — VRoid Studio sample model (c) pixiv / VRoid Project
+=====================================================================
+
+Sumber resmi:
+  https://hub.vroid.com/en/characters/7939147878897061040/models/2292219474373673889
+  https://vroid.pixiv.help/hc/en-us/articles/4402394424089
+
+Kondisi penggunaan yang tertulis di halaman resmi VRoid Hub untuk model ini:
+  - Avatar Use: Allow
+  - Violent acts: Allow
+  - Sexual acts: Allow
+  - Corporate use: Allow
+  - Individual commercial use: Allow
+  - Redistribution: Allow
+  - Alterations: Allow
+  - Attribution: Not required
+
+Catatan penting: model ini BUKAN CC0 (halaman resmi menyatakannya secara
+eksplisit). Klaim "CC0" pada repo cermin pihak ketiga tidak dijadikan dasar.
+Metadata di dalam file VRM juga tertulis: allowedUserName=Everyone,
+commercialUssageName=Allow.
+
+Kredit (tidak wajib, tetap dicantumkan): AvatarSample_B oleh VRoid Project (pixiv).
+
+File ini disimpan apa adanya sebagai assets/source/AvatarSample_B.vrm.
+Hasil turunan di repo ini (crop kaki, shell stoking, render) adalah alterasi
+sebagaimana diizinkan oleh syarat di atas.
