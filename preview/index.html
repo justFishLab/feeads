@@ -13,6 +13,13 @@
       background: #211a15;
     }
     canvas { display: block; width: 100vw; height: 100vh; }
+    body::after {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      background: radial-gradient(ellipse at center, transparent 55%, rgba(43, 24, 12, 0.26) 100%);
+    }
   </style>
   <script type="importmap">
     {
@@ -54,6 +61,7 @@ async function init() {
   renderer.setSize(width, height, false);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.localClippingEnabled = true;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 0.98;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -84,11 +92,15 @@ async function init() {
         material.side = THREE.DoubleSide;
         const matName = material.name || '';
         if (matName.includes('Stocking')) {
-          if ('roughness' in material) material.roughness = 0.78;
+          material.color.set(0x8f1d22);
+          material.transparent = true;
+          material.opacity = 0.96;
+          if ('roughness' in material) material.roughness = 0.48;
           if ('metalness' in material) material.metalness = 0;
-          if ('envMapIntensity' in material) material.envMapIntensity = 0.55;
+          if ('envMapIntensity' in material) material.envMapIntensity = 0.65;
         } else if (matName.includes('Skin')) {
-          if ('roughness' in material) material.roughness = 0.65;
+          material.color.set(0xdcab8a);
+          if ('roughness' in material) material.roughness = 0.58;
           if ('metalness' in material) material.metalness = 0;
           if ('envMapIntensity' in material) material.envMapIntensity = 0.7;
         }
@@ -136,7 +148,11 @@ async function init() {
     return mesh;
   }
   sofaPart('sofa-base', 0, 0.18 * s, sofaZ, 1.18 * s, 0.26 * s, 0.42 * s, 0.05 * s);
-  sofaPart('sofa-back', 0, 0.46 * s, sofaZ - 0.18 * s, 1.18 * s, 0.54 * s, 0.22 * s, 0.06 * s);
+  for (let row = 0; row < 2; row += 1) {
+    for (let col = -2; col <= 2; col += 1) {
+      sofaPart(`sofa-back-panel-${row}-${col}`, col * 0.27 * s, (0.36 + row * 0.30) * s, sofaZ - 0.20 * s, 0.25 * s, 0.28 * s, 0.20 * s, 0.055 * s);
+    }
+  }
   sofaPart('sofa-arm-left', -0.52 * s, 0.36 * s, sofaZ, 0.18 * s, 0.42 * s, 0.44 * s, 0.055 * s);
   sofaPart('sofa-arm-right', 0.52 * s, 0.36 * s, sofaZ, 0.18 * s, 0.42 * s, 0.44 * s, 0.055 * s);
   sofaPart('sofa-seat-left', -0.26 * s, 0.36 * s, sofaZ + 0.03 * s, 0.46 * s, 0.16 * s, 0.38 * s, 0.045 * s);
@@ -162,15 +178,186 @@ async function init() {
   fill.target.position.copy(center);
   scene.add(fill, fill.target);
 
+  // --- Dressing referensi: kulit di atas band, fur trim, pita+lonceng, sobekan/ladder ---
+  const stockingTopY = floorY + size.y * 0.84;
+  const stockingClip = [new THREE.Plane(new THREE.Vector3(0, -1, 0), stockingTopY)];
+  model.traverse((object) => {
+    if (!object.isMesh) return;
+    const mats = Array.isArray(object.material) ? object.material : [object.material];
+    for (const mat of mats) {
+      if (mat && (mat.name || '').includes('Stocking')) {
+        mat.clippingPlanes = stockingClip;
+        mat.clipShadows = true;
+        mat.needsUpdate = true;
+      }
+    }
+  });
+
+  function worldPoints(object) {
+    object.updateWorldMatrix(true, false);
+    const pos = object.geometry?.attributes?.position;
+    if (!pos) return [];
+    const pts = [];
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i += 1) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(object.matrixWorld);
+      pts.push(v.clone());
+    }
+    return pts;
+  }
+
+  const legParts = [];
+  model.traverse((object) => {
+    if (!object.isMesh) return;
+    const matName = Array.isArray(object.material) ? (object.material[0]?.name || '') : (object.material?.name || '');
+    if ((object.name || '').includes('Stocking') || matName.includes('Stocking')) legParts.push(object);
+  });
+
+  const furMaterial = new THREE.MeshPhysicalMaterial({
+    color: 0xf6efe3, roughness: 0.92, sheen: 1, sheenRoughness: 0.75,
+    sheenColor: new THREE.Color(0xffffff)
+  });
+  const bowMaterial = new THREE.MeshPhysicalMaterial({
+    color: 0x7d1118, roughness: 0.62, sheen: 1, sheenRoughness: 0.5,
+    sheenColor: new THREE.Color(0xb0303a)
+  });
+  const goldMaterial = new THREE.MeshStandardMaterial({
+    color: 0xd8a13a, metalness: 1, roughness: 0.28, envMapIntensity: 1.25
+  });
+
+  for (const part of legParts) {
+    const pts = worldPoints(part).filter((pt) => pt.y > stockingTopY - 0.075 && pt.y < stockingTopY + 0.03);
+    if (pts.length < 8) continue;
+    const minX = Math.min(...pts.map((pt) => pt.x));
+    const maxX = Math.max(...pts.map((pt) => pt.x));
+    const minZ = Math.min(...pts.map((pt) => pt.z));
+    const maxZ = Math.max(...pts.map((pt) => pt.z));
+    const cx = (minX + maxX) / 2;
+    const cz = (minZ + maxZ) / 2;
+    const rx = (maxX - minX) / 2 + 0.006;
+    const rz = (maxZ - minZ) / 2 + 0.006;
+
+    const furGeo = new THREE.TorusGeometry(0.84, 0.16, 14, 64);
+    furGeo.rotateX(Math.PI / 2);
+    const fur = new THREE.Mesh(furGeo, furMaterial);
+    fur.name = 'ReferenceFurTrim';
+    fur.position.set(cx, stockingTopY + 0.004, cz);
+    fur.scale.set(rx, 0.115, rz);
+    fur.castShadow = true;
+    fur.receiveShadow = true;
+    scene.add(fur);
+
+    const bow = new THREE.Group();
+    bow.position.set(cx, stockingTopY + 0.004, cz + rz + 0.010);
+    for (const sgn of [-1, 1]) {
+      const loop = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.16, 10, 28), bowMaterial);
+      loop.position.x = sgn * 0.019;
+      loop.scale.set(0.027, 0.019, 0.030);
+      loop.rotation.z = -sgn * 0.48;
+      loop.castShadow = true;
+      bow.add(loop);
+    }
+    const knot = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), bowMaterial);
+    knot.scale.set(0.011, 0.010, 0.008);
+    knot.castShadow = true;
+    bow.add(knot);
+    const ribbon = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.020, 0.003), bowMaterial);
+    ribbon.position.set(0, -0.014, 0.002);
+    bow.add(ribbon);
+    const bell = new THREE.Mesh(new THREE.SphereGeometry(0.0115, 24, 16), goldMaterial);
+    bell.position.set(0, -0.033, 0.004);
+    bell.scale.y = 0.9;
+    bell.castShadow = true;
+    bow.add(bell);
+    scene.add(bow);
+  }
+
+  let tearPart = null;
+  let tearCenterX = -Infinity;
+  for (const part of legParts) {
+    const b = new THREE.Box3().setFromObject(part);
+    const c = b.getCenter(new THREE.Vector3());
+    if (c.x > tearCenterX) {
+      tearCenterX = c.x;
+      tearPart = part;
+    }
+  }
+  if (tearPart) {
+    const tearPts = worldPoints(tearPart);
+    function frontPointAt(y) {
+      const near = tearPts.filter((pt) => Math.abs(pt.y - y) < 0.035);
+      if (!near.length) return null;
+      const maxZ = Math.max(...near.map((pt) => pt.z));
+      const front = near.filter((pt) => pt.z > maxZ - 0.012);
+      const x = front.reduce((acc, pt) => acc + pt.x, 0) / front.length;
+      return new THREE.Vector3(x, y, maxZ);
+    }
+    function jaggedShape(rx, ry, seed) {
+      const shape = new THREE.Shape();
+      const n = 14;
+      for (let i = 0; i < n; i += 1) {
+        const a = (i / n) * Math.PI * 2;
+        const w = 0.78 + 0.28 * Math.abs(Math.sin(seed + i * 2.7));
+        const x = Math.cos(a) * rx * w;
+        const y = Math.sin(a) * ry * (0.82 + 0.22 * Math.cos(seed + i * 1.9));
+        if (i === 0) shape.moveTo(x, y);
+        else shape.lineTo(x, y);
+      }
+      shape.closePath();
+      return shape;
+    }
+    function addTear(y, rx, ry, seed) {
+      const fp = frontPointAt(y);
+      if (!fp) return null;
+      const group = new THREE.Group();
+      group.position.copy(fp).add(new THREE.Vector3(0, 0, 0.0045));
+      const rim = new THREE.Mesh(
+        new THREE.ShapeGeometry(jaggedShape(rx * 1.18, ry * 1.15, seed + 1)),
+        new THREE.MeshStandardMaterial({ color: 0x4a1114, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -1 })
+      );
+      rim.position.z = -0.0007;
+      group.add(rim);
+      const hole = new THREE.Mesh(
+        new THREE.ShapeGeometry(jaggedShape(rx, ry, seed)),
+        new THREE.MeshStandardMaterial({ color: 0xe2a982, roughness: 0.62, polygonOffset: true, polygonOffsetFactor: -2 })
+      );
+      hole.position.z = 0.0004;
+      hole.receiveShadow = true;
+      group.add(hole);
+      scene.add(group);
+      return group;
+    }
+    addTear(floorY + size.y * 0.40, 0.020, 0.030, 1.7);
+    addTear(floorY + size.y * 0.20, 0.013, 0.020, 4.1);
+
+    const fp = frontPointAt(floorY + size.y * 0.40);
+    if (fp) {
+      const ladder = new THREE.Group();
+      ladder.position.copy(fp).add(new THREE.Vector3(0, -0.035, 0.006));
+      const dark = new THREE.MeshStandardMaterial({ color: 0x2a0a0c, roughness: 0.8 });
+      for (const sgn of [-1, 1]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.0016, 0.115, 0.0012), dark);
+        rail.position.set(sgn * 0.009, -0.057, 0);
+        ladder.add(rail);
+      }
+      for (let i = 0; i < 7; i += 1) {
+        const rung = new THREE.Mesh(new THREE.BoxGeometry(0.019, 0.0016, 0.0012), dark);
+        rung.position.set(0, -0.012 - i * 0.016, 0.0005);
+        ladder.add(rung);
+      }
+      scene.add(ladder);
+    }
+  }
+
   const views = {
-    front: { direction: new THREE.Vector3(0, 0.10, 1), distance: 2.08 },
-    hero: { direction: new THREE.Vector3(0.58, 0.24, 1), distance: 1.78 },
-    side: { direction: new THREE.Vector3(1, 0.10, 0.02), distance: 2.08 },
-    back: { direction: new THREE.Vector3(0, 0.12, -1), distance: 2.08 }
+    front: { direction: new THREE.Vector3(0, 0.10, 1), distance: 1.58 },
+    hero: { direction: new THREE.Vector3(0.58, 0.24, 1), distance: 1.42 },
+    side: { direction: new THREE.Vector3(1, 0.10, 0.02), distance: 1.58 },
+    back: { direction: new THREE.Vector3(0, 0.12, -1), distance: 1.58 }
   };
   const config = views[view] || views.front;
   const target = center.clone();
-  target.y += size.y * 0.015;
+  target.y = floorY + size.y * 0.47;
   camera.position.copy(target).addScaledVector(config.direction.normalize(), size.y * config.distance);
   camera.lookAt(target);
 
