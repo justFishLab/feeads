@@ -356,12 +356,17 @@ async function init() {
       }
       path.closePath();
       ctx.save();
-      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = '#e0aa83';
       ctx.fill(path);
-      ctx.restore();
-      ctx.save();
-      ctx.strokeStyle = stockingState === 'black' ? 'rgba(255, 220, 190, 0.55)' : 'rgba(255, 126, 126, 0.60)';
+      ctx.fillStyle = 'rgba(255, 214, 178, 0.30)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, ru * W * 0.55, rv * H * 0.55, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(87, 17, 24, 0.85)';
       ctx.lineWidth = 2;
+      ctx.stroke(path);
+      ctx.strokeStyle = 'rgba(255, 140, 140, 0.45)';
+      ctx.lineWidth = 1;
       ctx.stroke(path);
       ctx.restore();
     }
@@ -370,16 +375,15 @@ async function init() {
       const x = u * W;
       const y = (1 - v) * H;
       ctx.save();
-      ctx.globalCompositeOperation = 'destination-out';
-      ctx.strokeStyle = 'rgba(0, 0, 0, 1)';
-      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#dfaa83';
+      ctx.lineWidth = 4;
       ctx.beginPath();
       ctx.moveTo(x - 8, y);
       ctx.lineTo(x - 8, y + length);
       ctx.moveTo(x + 8, y);
       ctx.lineTo(x + 8, y + length);
       ctx.stroke();
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 3;
       ctx.beginPath();
       for (let i = 0; i < rungs; i += 1) {
         const ry = y + 8 + (i * (length - 16)) / Math.max(1, rungs - 1);
@@ -437,10 +441,10 @@ async function init() {
       const cloned = mat.clone();
       cloned.map = record.texture;
       cloned.color.set(0xffffff);
-      cloned.transparent = true;
-      cloned.opacity = stockingState === 'black' ? 0.96 : 1;
-      cloned.alphaTest = 0.32;
-      cloned.side = THREE.FrontSide;
+      cloned.transparent = stockingState === 'black';
+      cloned.opacity = 1;
+      cloned.alphaTest = 0;
+      cloned.side = THREE.DoubleSide;
       cloned.depthWrite = true;
       cloned.needsUpdate = true;
       return cloned;
@@ -471,11 +475,9 @@ async function init() {
       }
       path.closePath();
       ctx.save();
-      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = '#e0aa83';
       ctx.fill(path);
-      ctx.restore();
-      ctx.save();
-      ctx.strokeStyle = 'rgba(255, 126, 126, 0.50)';
+      ctx.strokeStyle = 'rgba(87, 17, 24, 0.55)';
       ctx.lineWidth = 1.5;
       ctx.stroke(path);
       ctx.restore();
