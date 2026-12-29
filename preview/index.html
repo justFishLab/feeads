@@ -396,7 +396,7 @@ async function init() {
 
     if (tearAuto) {
       if (isRightLeg) {
-        eraseHole(0.5, 0.42, 0.038, 0.030, 1.7);
+        eraseHole(0.5, 0.42, 0.045, 0.034, 1.7);
         eraseRun(0.5, 0.40, 170, 8);
         eraseHole(0.5, 0.205, 0.020, 0.018, 4.1);
       } else {
@@ -422,12 +422,33 @@ async function init() {
     const uvArr = new Float32Array(posAttr.count * 2);
     const wp = new THREE.Vector3();
     part.updateWorldMatrix(true, false);
+    const worldPts = [];
     for (let i = 0; i < posAttr.count; i += 1) {
       wp.fromBufferAttribute(posAttr, i).applyMatrix4(part.matrixWorld);
-      const theta = Math.atan2(wp.x - partCenter.x, wp.z - partCenter.z);
+      worldPts.push(wp.clone());
+    }
+    // Pusat sumbu per ketinggian: bounding box seluruh kaki tertarik ke depan
+    // oleh jari kaki, sehingga permukaan depan betis terbaca sebagai seam.
+    const binCount = 48;
+    const binSum = Array.from({ length: binCount }, () => ({ x: 0, z: 0, n: 0 }));
+    const yRange = Math.max(0.0001, maxY - minY);
+    for (const pt of worldPts) {
+      const bv = THREE.MathUtils.clamp(Math.floor(((pt.y - minY) / yRange) * binCount), 0, binCount - 1);
+      const b = binSum[bv];
+      b.x += pt.x;
+      b.z += pt.z;
+      b.n += 1;
+    }
+    for (let i = 0; i < worldPts.length; i += 1) {
+      const pt = worldPts[i];
+      const v = THREE.MathUtils.clamp((pt.y - minY) / yRange, 0, 1);
+      const bv = THREE.MathUtils.clamp(Math.floor(v * binCount), 0, binCount - 1);
+      const b = binSum[bv];
+      const cx = b.n ? b.x / b.n : partCenter.x;
+      const cz = b.n ? b.z / b.n : partCenter.z;
+      const theta = Math.atan2(pt.x - cx, pt.z - cz);
       let u = 0.5 + theta / (Math.PI * 2);
       u = ((u % 1) + 1) % 1;
-      const v = THREE.MathUtils.clamp((wp.y - minY) / Math.max(0.0001, maxY - minY), 0, 1);
       uvArr[i * 2] = u;
       uvArr[i * 2 + 1] = v;
     }
