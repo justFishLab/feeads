@@ -4,19 +4,24 @@ Repo ini berisi pipeline aset untuk iklan interaktif (playable ad) yang meniru
 gameplay video referensi: pemain menggosok/menggaruk stoking hingga kain aus,
 muncul lubang dan *ladder run*, lalu kulit di bawahnya terlihat.
 
-Fase saat ini: **model kaki + render preview via GitHub Actions + Blender**.
-Game Three.js-nya dibangun di atas aset yang dihasilkan pipeline ini.
+Fase saat ini: **model kaki + preview Three.js via GitHub Actions**.
+Blender hanya menyiapkan aset; screenshot preview dibuat Three.js headless agar sesuai tampilan playable ad.
 
 ## Pipeline
 
 ```
 assets/source/AvatarSample_B.vrm      (model sumber, VRoid sample resmi pixiv)
         │
-        ▼  .github/workflows/render-preview.yml  (Blender 4.2 headless + VRM addon, CPU)
-blender/process_legs.py
-        ├── output/legs.glb           mesh kulit + shell stoking (statis)
-        ├── output/legs_processed.blend   untuk dirapikan manual di Blender
-        └── output/preview_front.png / preview_side.png   render Cycles
+        ▼  .github/workflows/render-preview.yml
+blender/process_legs.py  (Blender 4.2 headless + VRM addon: crop + shell + trim, tanpa render)
+        ├── output/legs.glb           mesh kulit + shell stoking (+ trim bila aktif)
+        └── output/legs_processed.blend   untuk dirapikan manual di Blender
+        │
+        ▼  gltf-transform optimize (Meshopt + WebP, tanpa simplify/join)
+output/legs.optimized.glb
+        │
+        ▼  preview/render.mjs (Playwright + Three.js/SwiftShader di Actions)
+output/preview_front.png / preview_hero.png / preview_side.png (720x1280)
 ```
 
 - Skrip Blender mengimpor VRM (addon VRM format), **crop mesh Body menjadi
@@ -24,22 +29,28 @@ blender/process_legs.py
   membuang wajah/rambut/pakaian, menggabungkan fragmen per kaki, menambal
   loop potongan atas, lalu membuat **shell stoking** (duplikat mesh digeser
   2,5 mm sepanjang normal) berpasangan dengan mesh kulit.
-- Render preview memakai **Cycles CPU** (runner Actions tidak punya GPU),
-  540×960, sampel rendah + denoise. Video penuh tidak dirender di CI.
+- Preview memakai **Three.js headless via Playwright/Chromium SwiftShader** dengan
+  `RoomEnvironment` (PMREM, tanpa file HDRI), 1 directional shadow light, dan tone
+  mapping ACES. Ini lebih relevan daripada Cycles karena tampilan akhir iklan adalah Three.js.
+- Rekomendasi lengkap ada di `docs/riset-tools-render.md`.
 
 ### Menjalankan
 
-- **GitHub Actions:** tab *Actions* → *Blender render preview (legs)* →
-  *Run workflow* (bisa mengatur sampel, tinggi potong, dan sudut kamera).
-  Artifact `legs-preview` berisi PNG preview, `legs.glb`, dan `.blend` hasil proses.
-- **Lokal:** butuh Blender 4.2+ dan addon *VRM format*, lalu:
+- **GitHub Actions:** tab *Actions* → *Asset + Three.js preview (legs)* →
+  *Run workflow* (bisa mengatur tinggi potong, trim, dan sudut preview).
+  Artifact `legs-preview` berisi PNG preview Three.js, `legs.glb`,
+  `legs.optimized.glb`, `.blend`, `render_info.json`, dan `SHA256SUMS.txt`.
+- **Lokal (prep aset saja):** butuh Blender 4.2+ dan addon *VRM format*, lalu:
 
   ```
   blender -b --factory-startup --python blender/process_legs.py
+  npm ci
+  npm run optimize:legs
   ```
 
-  Variabel lingkungan: `INPUT_VRM`, `OUTPUT_DIR`, `CUT_Z`,
-  `PREVIEW_SAMPLES`, `RENDER_VIEWS` (front/side/back).
+  Variabel lingkungan Blender: `INPUT_VRM`, `OUTPUT_DIR`, `CUT_Z`, `INCLUDE_TRIM`.
+  Preview lokal opsional memakai Playwright (`npm run preview` setelah
+  `npx playwright install --with-deps chromium`), tetapi jalur utama ada di Actions.
 
 ## Lisensi & kredit
 
@@ -58,7 +69,7 @@ Sudah jalan:
 - [x] Import VRM headless di Blender 4.2 (lokal & Actions)
 - [x] Crop kaki kulit yang simetris (kiri = kanan 586 verteks), topi potongan mulus
 - [x] Shell stoking merah sebagai pasangan mesh kulit (konsep inti shader garukan)
-- [x] Preview front/side ter-render — lihat `docs/preview_front.png` & `docs/preview_side.png`
+- [x] Preview front/side lama (Cycles) ada di `docs/` sebagai baseline historis; preview baru dibuat Three.js headless di Actions
 
 TODO sebelum produksi:
 
@@ -69,10 +80,10 @@ TODO sebelum produksi:
       mask garukan di Three.js perlu unwrap silinder per kaki (seam belakang betis).
 - [ ] **Rig kaki** — ekspor saat ini statis. Tambahkan tulang paha–lutut–
       pergelangan–jari (atau pertahankan tulang humanoid VRM) + rapikan bobot lutut.
-- [ ] Trim atas stoking (band bulu), pita, dan lonceng seperti video referensi.
+- [ ] QA visual trim atas stoking (band bulu), pita, dan lonceng yang digenerate prosedural — periksa dari preview Three.js Actions terbaru.
 - [ ] Bahan kulit & kain versi Three.js (`MeshPhysicalMaterial` + sheen).
-- [ ] Waktu di Actions: unduhan Blender (±350 MB) dicache; run pertama ±1 menit
-      render lokal-setara per sudut. Token PAT yang dipakai untuk push repo
+- [ ] Waktu di Actions: unduhan Blender (±350 MB) dicache; Chromium Playwright
+      dipasang per run. Token PAT yang dipakai untuk push repo
       ini **sudah terekspos di chat dan harus di-revoke/rotate setelah selesai**;
       jangan pernah commit token/secret ke repo.
 
@@ -81,7 +92,11 @@ TODO sebelum produksi:
 ```
 assets/source/AvatarSample_B.vrm   model sumber (jangan diedit manual)
 assets/legs.glb                    hasil ekspor terakhir (kulit + stoking)
-blender/process_legs.py            skrip proses & render
+blender/process_legs.py            skrip prep aset Blender
+preview/index.html                 scene Three.js untuk screenshot CI
+preview/render.mjs                 driver Playwright + server statis lokal
+package.json                       dependensi three/playwright/gltf-transform
+package-lock.json                  lockfile reproducible untuk CI
 docs/preview_front.png             preview terakhir (dari Actions/lokal)
 docs/preview_side.png
 LICENSES/AvatarSample_B.txt        ringkasan syarat lisensi model sumber

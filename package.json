@@ -1,0 +1,15 @@
+{
+  "name": "feeads-preview",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "preview": "node preview/render.mjs",
+    "optimize:legs": "gltf-transform optimize output/legs.glb output/legs.optimized.glb --compress meshopt --texture-compress webp --texture-size 2048 --simplify false --join false --flatten false --instance false --palette false"
+  },
+  "devDependencies": {
+    "@gltf-transform/cli": "^4.5.1",
+    "playwright": "^1.66.1",
+    "three": "^0.188.0"
+  }
+}

@@ -1,4 +1,7 @@
-"""Proses AvatarSample_B.vrm -> kaki saja + shell stoking, lalu render preview.
+"""Proses AvatarSample_B.vrm -> kaki saja + shell stoking, lalu ekspor GLB.
+
+Preview visual TIDAK dirender oleh Blender: pipeline CI memakai Three.js
+headless (preview/render.mjs) agar screenshot sesuai tampilan playable ad.
 
 Jalankan dengan Blender headless:
   blender -b --factory-startup --python blender/process_legs.py
@@ -7,16 +10,16 @@ Env (opsional):
   INPUT_VRM         path .vrm (default: assets/source/AvatarSample_B.vrm relatif ke cwd/repo)
   OUTPUT_DIR        folder output (default: output)
   CUT_Z             tinggi potong paha dalam meter, dunia Z-up (default: 0.84)
-  PREVIEW_SAMPLES   sampel Cycles untuk preview (default: 24)
-  RENDER_VIEWS      "front,side,back" (default: front,side)
+  INCLUDE_TRIM      1 untuk men-generate trim bulu/pita/lonceng (default: 1)
 
 Output:
   output/legs_processed.blend   scene bersih untuk dirapikan manual di Blender
   output/legs.glb               mesh kulit + stoking (statis, siap inspeksi Three.js)
-  output/preview_front.png      render Cycles CPU
-  output/preview_side.png
+  output/asset_info.json          metadata persiapan aset Blender
 """
 
+import datetime
+import json
 import os
 import sys
 
@@ -27,8 +30,7 @@ from mathutils import Vector
 # ---------------------------------------------------------------- setup
 
 CUT_Z = float(os.environ.get("CUT_Z", "0.78"))
-SAMPLES = int(os.environ.get("PREVIEW_SAMPLES", "24"))
-VIEWS = [v.strip() for v in os.environ.get("RENDER_VIEWS", "front,side").split(",") if v.strip()]
+INCLUDE_TRIM = os.environ.get("INCLUDE_TRIM", "1") not in ("0", "false", "False", "")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INPUT_VRM = os.environ.get(
@@ -37,7 +39,7 @@ INPUT_VRM = os.environ.get(
 OUTPUT_DIR = os.environ.get("OUTPUT_DIR", os.path.join(ROOT, "output"))
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-print(f"[process_legs] input={INPUT_VRM} cut_z={CUT_Z} samples={SAMPLES} views={VIEWS}")
+print(f"[process_legs] input={INPUT_VRM} cut_z={CUT_Z} include_trim={INCLUDE_TRIM}")
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 result = bpy.ops.preferences.addon_enable(module="io_scene_vrm")
@@ -178,22 +180,69 @@ for ob in leg_objects:
 
 # ---------------------------------------------------------------- material sederhana
 
-def principled_material(name, base_color, roughness=0.5, sheen=0.0):
+def _set_input(node, name, value):
+    if name in node.inputs:
+        node.inputs[name].default_value = value
+
+
+def principled_material(name, base_color, roughness=0.5, sheen=0.0, metallic=0.0, subsurface=0.0):
     mat = bpy.data.materials.new(name)
     mat.use_nodes = True
     bsdf = mat.node_tree.nodes["Principled BSDF"]
-    bsdf.inputs["Base Color"].default_value = (*base_color, 1.0)
-    bsdf.inputs["Roughness"].default_value = roughness
-    for key, val in (("Sheen Weight", sheen), ("Sheen", sheen)):
-        if key in bsdf.inputs:
-            bsdf.inputs[key].default_value = val
-    if "Sheen Color" in bsdf.inputs:
-        bsdf.inputs["Sheen Color"].default_value = (*base_color, 1.0)
+    _set_input(bsdf, "Base Color", (*base_color, 1.0))
+    _set_input(bsdf, "Roughness", roughness)
+    _set_input(bsdf, "Metallic", metallic)
+    _set_input(bsdf, "Sheen Weight", sheen)
+    _set_input(bsdf, "Sheen", sheen)
+    _set_input(bsdf, "Sheen Color", (*base_color, 1.0))
+    if "Sheen Roughness" in bsdf.inputs:
+        bsdf.inputs["Sheen Roughness"].default_value = 0.45
+    if subsurface:
+        _set_input(bsdf, "Subsurface Weight", subsurface)
+        _set_input(bsdf, "Subsurface Color", (*base_color, 1.0))
+        if "Subsurface Radius" in bsdf.inputs:
+            bsdf.inputs["Subsurface Radius"].default_value = (1.0, 0.35, 0.15)
     return mat
 
 
-skin_mat = principled_material("Skin_Preview", (0.36, 0.17, 0.10), roughness=0.55)
-stocking_mat = principled_material("Stocking_Red_Preview", (0.55, 0.02, 0.015), roughness=0.38, sheen=0.6)
+def add_noise_bump(mat, scale_xyz, strength=0.25, distance=0.002):
+    """Bump mikro prosedural dari koordinat Generated (bebas UV atlas)."""
+    try:
+        nt = mat.node_tree
+        bsdf = nt.nodes["Principled BSDF"]
+        tex = nt.nodes.new("ShaderNodeTexCoord")
+        tex.location = (-600, -200)
+        mapping = nt.nodes.new("ShaderNodeMapping")
+        mapping.location = (-420, -200)
+        mapping.inputs["Scale"].default_value = scale_xyz
+        noise = nt.nodes.new("ShaderNodeTexNoise")
+        noise.location = (-240, -200)
+        noise.inputs["Scale"].default_value = 6.0
+        noise.inputs["Detail"].default_value = 4.0
+        bump = nt.nodes.new("ShaderNodeBump")
+        bump.location = (-60, -200)
+        bump.inputs["Strength"].default_value = strength
+        bump.inputs["Distance"].default_value = distance
+        nt.links.new(tex.outputs["Generated"], mapping.inputs["Vector"])
+        nt.links.new(mapping.outputs["Vector"], noise.inputs["Vector"])
+        nt.links.new(noise.outputs["Fac"], bump.inputs["Height"])
+        nt.links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
+    except Exception as exc:
+        print(f"[process_legs] noise bump {mat.name} dilewati: {exc}")
+
+
+skin_mat = principled_material(
+    "Skin_Preview", (0.30, 0.125, 0.07), roughness=0.52, sheen=0.25, subsurface=0.18
+)
+add_noise_bump(skin_mat, (60, 60, 60), strength=0.12, distance=0.001)
+stocking_mat = principled_material(
+    "Stocking_Red_Preview", (0.30, 0.008, 0.006), roughness=0.42, sheen=0.85
+)
+add_noise_bump(stocking_mat, (180, 180, 420), strength=0.30, distance=0.0015)
+fur_mat = principled_material("Trim_Fur_White", (0.85, 0.83, 0.80), roughness=1.0, sheen=1.0)
+add_noise_bump(fur_mat, (90, 90, 90), strength=0.55, distance=0.008)
+bow_mat = principled_material("Bow_Red_Velvet", (0.22, 0.005, 0.004), roughness=0.65, sheen=1.0)
+bell_mat = principled_material("Bell_Gold", (0.9, 0.45, 0.08), roughness=0.28, metallic=1.0)
 
 stocking_objects = []
 for ob in list(leg_objects):
@@ -212,85 +261,79 @@ for ob in list(leg_objects):
     shell.data.update()
     stocking_objects.append(shell)
 
-# ---------------------------------------------------------------- scene preview
+# Trim atas stoking (band bulu) + pita + lonceng, meniru video referensi.
+trim_objects = []
+for ob in (leg_objects if INCLUDE_TRIM else []):
+    side = ob.name.split("_")[1]
+    try:
+        top_verts = [
+            ob.matrix_world @ v.co
+            for v in ob.data.vertices
+            if (ob.matrix_world @ v.co).z > CUT_Z - 0.09
+        ]
+        if not top_verts:
+            continue
+        cx = sum(v.x for v in top_verts) / len(top_verts)
+        cy = sum(v.y for v in top_verts) / len(top_verts)
+        rx = (max(v.x for v in top_verts) - min(v.x for v in top_verts)) / 2
+        ry = (max(v.y for v in top_verts) - min(v.y for v in top_verts)) / 2
 
-scene = bpy.context.scene
-scene.render.engine = "CYCLES"
-scene.cycles.samples = SAMPLES
-scene.cycles.use_denoising = True
-scene.cycles.device = "CPU"
-scene.render.resolution_x = 540
-scene.render.resolution_y = 960
-scene.render.resolution_percentage = 100
-scene.render.image_settings.file_format = "PNG"
-scene.view_settings.view_transform = "AgX"
+        bpy.ops.mesh.primitive_torus_add(
+            major_segments=48,
+            minor_segments=12,
+            major_radius=1.0,
+            minor_radius=0.15,
+            location=(cx, cy, CUT_Z - 0.015),
+        )
+        trim = bpy.context.object
+        trim.name = f"Trim_Fur_{side}"
+        trim.scale = (rx + 0.003, ry + 0.003, 0.14)
+        trim.data.materials.append(fur_mat)
+        trim_objects.append(trim)
 
-# Lantai penangkap bayangan
-bpy.ops.mesh.primitive_plane_add(size=8, location=(0, 0, 0))
-floor = bpy.context.object
-floor.name = "Floor_Preview"
-floor_mat = principled_material("Floor_Grey", (0.35, 0.35, 0.35), roughness=0.9)
-floor.data.materials.append(floor_mat)
+        # Pita di depan (depan badan = -Y): dua loop + simpul, lonceng di bawahnya.
+        front_y = cy - ry - 0.012
+        bow_z = CUT_Z - 0.018
+        knot_pos = (cx, front_y - 0.006, bow_z)
+        for sgn, nm in ((-1, "L"), (1, "R")):
+            bpy.ops.mesh.primitive_uv_sphere_add(
+                segments=24, ring_count=12, radius=1.0,
+                location=(cx + sgn * 0.034, front_y - 0.010, bow_z),
+            )
+            loop = bpy.context.object
+            loop.name = f"Bow_Loop_{side}_{nm}"
+            loop.scale = (0.037, 0.013, 0.021)
+            loop.rotation_euler = (0.0, 0.0, -sgn * 0.45)
+            loop.data.materials.append(bow_mat)
+            trim_objects.append(loop)
+        bpy.ops.mesh.primitive_uv_sphere_add(
+            segments=20, ring_count=10, radius=1.0, location=knot_pos
+        )
+        knot = bpy.context.object
+        knot.name = f"Bow_Knot_{side}"
+        knot.scale = (0.015, 0.010, 0.013)
+        knot.data.materials.append(bow_mat)
+        trim_objects.append(knot)
 
-# Matahari + world terang agar preview CPU tetap murah
-bpy.ops.object.light_add(type="SUN", location=(2.5, -3.0, 4.0))
-sun = bpy.context.object
-sun.name = "Sun_Preview"
-sun.data.energy = 3.5
-sun.rotation_euler = (0.9, 0.15, 0.7)
-
-world = bpy.data.worlds.new("PreviewWorld")
-scene.world = world
-world.use_nodes = True
-world.node_tree.nodes["Background"].inputs[0].default_value = (0.55, 0.55, 0.55, 1.0)
-world.node_tree.nodes["Background"].inputs[1].default_value = 0.7
-
-# Target kamera di tengah kaki
-bpy.ops.object.empty_add(type="PLAIN_AXES", location=(0, 0, 0.45))
-target = bpy.context.object
-target.name = "PreviewTarget"
-
-bpy.ops.object.camera_add()
-cam = bpy.context.object
-cam.name = "PreviewCamera"
-cam.data.lens = 55
-track = cam.constraints.new(type="TRACK_TO")
-track.target = target
-track.track_axis = "TRACK_NEGATIVE_Z"
-track.up_axis = "UP_Y"
-scene.camera = cam
-
-# Untuk preview: tampilkan stoking saja (kulit disembunyikan), lantai tetap.
-for ob in leg_objects:
-    ob.hide_render = True
-for ob in stocking_objects:
-    ob.hide_render = False
-
-camera_positions = {
-    "front": Vector((0.0, -1.95, 0.52)),
-    "side": Vector((1.95, 0.0, 0.52)),
-    "back": Vector((0.0, 1.95, 0.52)),
-}
-for view in VIEWS:
-    if view not in camera_positions:
-        print(f"[process_legs] view '{view}' tidak dikenal, dilewati")
-        continue
-    cam.location = camera_positions[view]
-    scene.render.filepath = os.path.join(OUTPUT_DIR, f"preview_{view}.png")
-    bpy.ops.render.render(write_still=True)
-    print(f"[process_legs] render -> {scene.render.filepath}")
+        bpy.ops.mesh.primitive_uv_sphere_add(
+            segments=24, ring_count=12, radius=0.0135,
+            location=(cx, front_y - 0.008, bow_z - 0.038),
+        )
+        bell = bpy.context.object
+        bell.name = f"Bell_{side}"
+        bell.data.materials.append(bell_mat)
+        trim_objects.append(bell)
+        print(f"[process_legs] trim {side}: center=({cx:.3f},{cy:.3f}) rx={rx:.3f} ry={ry:.3f}")
+    except Exception as exc:
+        print(f"[process_legs] trim {side} dilewati: {exc}")
 
 # ---------------------------------------------------------------- ekspor
-
-# Kembalikan visibilitas kulit untuk ekspor (shell stoking ikut).
-for ob in leg_objects:
-    ob.hide_render = False
 
 blend_path = os.path.join(OUTPUT_DIR, "legs_processed.blend")
 bpy.ops.wm.save_as_mainfile(filepath=blend_path)
 print(f"[process_legs] blend -> {blend_path}")
 
-export_objects = leg_objects + stocking_objects
+export_objects = leg_objects + stocking_objects + trim_objects
 for ob in bpy.data.objects:
     ob.select_set(ob in export_objects)
 if bpy.context.view_layer.objects.active not in export_objects:
@@ -305,4 +348,27 @@ bpy.ops.export_scene.gltf(
     export_yup=True,
 )
 print(f"[process_legs] glb -> {glb_path}")
+
+asset_info = {
+    "backend": "Blender headless asset preparation (no Blender render)",
+    "blender_version": bpy.app.version_string,
+    "cut_z": CUT_Z,
+    "include_trim": INCLUDE_TRIM,
+    "input_vrm": os.path.basename(INPUT_VRM),
+    "prepared_at_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+    "objects": [
+        {
+            "name": ob.name,
+            "vertices": len(ob.data.vertices),
+            "polygons": len(ob.data.polygons),
+        }
+        for ob in export_objects
+        if ob.type == "MESH"
+    ],
+    "outputs": sorted(os.listdir(OUTPUT_DIR)),
+}
+info_path = os.path.join(OUTPUT_DIR, "asset_info.json")
+with open(info_path, "w", encoding="utf-8") as fh:
+    json.dump(asset_info, fh, indent=2)
+print(f"[process_legs] info -> {info_path}: {asset_info}")
 print("[process_legs] SELESAI")

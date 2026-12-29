@@ -1,29 +1,33 @@
-name: Blender render preview (legs)
+name: Asset + Three.js preview (legs)
 
-# Render di GitHub Actions (CPU-only, tanpa GPU):
-#   Blender headless mengimpor VRM -> crop kaki -> shell stoking -> render Cycles preview -> ekspor GLB.
-# Jalankan manual lewat tab Actions -> "Blender render preview (legs)" -> Run workflow,
-# atau otomatis setiap push yang menyentuh skrip Blender / model sumber.
+# Pipeline mengikuti rekomendasi forum untuk runner tanpa GPU:
+#   1) Blender headless hanya menyiapkan aset (VRM -> legs.glb), tanpa render Cycles.
+#   2) gltf-transform mengoptimalkan GLB (Meshopt + tekstur WebP).
+#   3) Playwright + Three.js headless (SwiftShader) mengambil PNG preview 720x1280.
+# Jalankan manual lewat Actions -> Run workflow, atau otomatis pada push terkait aset/preview.
 
 on:
   workflow_dispatch:
     inputs:
-      preview_samples:
-        description: "Sampel Cycles preview"
-        type: string
-        default: "24"
       cut_z:
-        description: "Tinggi potong paha (meter, Z-up)"
+        description: "Tinggi potong paha (meter, Z-up Blender)"
         type: string
         default: "0.78"
+      include_trim:
+        description: "Ikut generate trim bulu/pita/lonceng di Blender"
+        type: boolean
+        default: true
       render_views:
-        description: "Sudut render, pisahkan koma: front,side,back"
+        description: "Sudut preview Three.js, pisahkan koma: front,hero,side,back"
         type: string
-        default: "front,side"
+        default: "front,hero,side"
   push:
     paths:
       - "blender/**"
       - "assets/source/**"
+      - "preview/**"
+      - "package.json"
+      - "package-lock.json"
       - ".github/workflows/render-preview.yml"
 
 permissions:
@@ -34,7 +38,7 @@ env:
   VRM_ADDON_URL: "https://github.com/saturday06/VRM-Addon-for-Blender/releases/download/v4.10.8/VRM_Addon_for_Blender-4_10_8.zip"
 
 jobs:
-  render:
+  asset-and-preview:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -73,25 +77,127 @@ jobs:
           print("VRM addon terpasang")
           PY
 
-      - name: Proses kaki + render preview (Blender headless)
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependensi Node + Chromium Playwright
+        run: |
+          set -euo pipefail
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Siapkan aset kaki di Blender (tanpa render)
+        env:
+          CUT_Z: ${{ inputs.cut_z || '0.78' }}
+          INCLUDE_TRIM: ${{ inputs.include_trim || true }}
         run: |
           set -uo pipefail
           export BLENDER_USER_SCRIPTS="$PWD/.cache/blender-tools"
-          # Layout cache-blender di atas memakai folder "addons/" langsung di dalam BLENDER_USER_SCRIPTS.
           export INPUT_VRM="$PWD/assets/source/AvatarSample_B.vrm"
           export OUTPUT_DIR="$PWD/output"
-          export PREVIEW_SAMPLES="${{ inputs.preview_samples || '24' }}"
-          export CUT_Z="${{ inputs.cut_z || '0.78' }}"
-          export RENDER_VIEWS="${{ inputs.render_views || 'front,side' }}"
           .cache/blender-tools/blender/blender -b --factory-startup \
             --python blender/process_legs.py 2>&1 | tee /tmp/blender.log
-          # Blender mengembalikan exit 0 walau skrip Python gagal — periksa log & output secara eksplisit.
           if grep -q "Traceback" /tmp/blender.log; then
             echo "::error::Skrip Blender gagal (traceback di log)"
             exit 1
           fi
           test -s output/legs.glb
+          test -s output/legs_processed.blend
+          test -s output/asset_info.json
           ls -lh output/
+
+      - name: Optimalkan GLB (Meshopt + WebP, tanpa simplify/join)
+        run: |
+          set -euo pipefail
+          npm run optimize:legs
+          test -s output/legs.optimized.glb
+          npx gltf-transform inspect output/legs.glb > /tmp/inspect-before.txt || true
+          npx gltf-transform inspect output/legs.optimized.glb > /tmp/inspect-after.txt || true
+          ls -lh output/
+          echo "--- inspect sebelum ---"
+          tail -40 /tmp/inspect-before.txt || true
+          echo "--- inspect sesudah ---"
+          tail -40 /tmp/inspect-after.txt || true
+
+      - name: Render preview Three.js headless (Playwright + SwiftShader)
+        env:
+          RENDER_VIEWS: ${{ inputs.render_views || 'front,hero,side' }}
+        run: |
+          set -euo pipefail
+          node preview/render.mjs \
+            --model output/legs.optimized.glb \
+            --out output \
+            --views "$RENDER_VIEWS" \
+            --width 720 \
+            --height 1280
+          ls -lh output/preview_*.png output/preview_info.json
+
+      - name: Buat render_info.json (provenance pipeline)
+        run: |
+          python3 - <<'PY'
+          import datetime, json, os, pathlib
+          out = pathlib.Path('output')
+          asset = json.loads((out / 'asset_info.json').read_text(encoding='utf-8'))
+          preview = json.loads((out / 'preview_info.json').read_text(encoding='utf-8'))
+          lock = json.loads(pathlib.Path('package-lock.json').read_text(encoding='utf-8'))
+          packages = lock.get('packages', {})
+          def locked_version(name):
+              return packages.get(f'node_modules/{name}', {}).get('version', 'unknown')
+          info = {
+              'generated_at_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+              'pipeline': 'Blender asset prep -> gltf-transform optimize (meshopt/webp) -> Three.js headless preview (Playwright/Chromium SwiftShader)',
+              'blender_asset': asset,
+              'three_preview': preview,
+              'versions': {
+                  'blender': asset.get('blender_version'),
+                  'three': locked_version('three'),
+                  'playwright': locked_version('playwright'),
+                  '@gltf-transform/cli': locked_version('@gltf-transform/cli'),
+                  'node': os.environ.get('NODE_VERSION', 'unknown'),
+              },
+              'github': {
+                  'run_id': os.environ.get('GITHUB_RUN_ID'),
+                  'run_attempt': os.environ.get('GITHUB_RUN_ATTEMPT'),
+                  'sha': os.environ.get('GITHUB_SHA'),
+                  'repository': os.environ.get('GITHUB_REPOSITORY'),
+                  'runner_name': os.environ.get('RUNNER_NAME'),
+                  'runner_os': os.environ.get('RUNNER_OS'),
+              },
+          }
+          (out / 'render_info.json').write_text(json.dumps(info, indent=2) + '\n', encoding='utf-8')
+          print(json.dumps(info, indent=2))
+          PY
+
+      - name: Manifest provenance (hash hasil runner ini)
+        env:
+          RENDER_VIEWS: ${{ inputs.render_views || 'front,hero,side' }}
+        run: |
+          set -euo pipefail
+          cd output
+          sha256sum preview_*.png legs.glb legs.optimized.glb legs_processed.blend asset_info.json preview_info.json render_info.json > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          {
+            echo "## Asset + Three.js preview provenance"
+            echo ""
+            echo "- Run: \`${GITHUB_RUN_ID}\` (attempt ${GITHUB_RUN_ATTEMPT}) — ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Runner: \`${RUNNER_NAME}\` (${RUNNER_OS})"
+            echo "- Views: \`${RENDER_VIEWS}\` (720x1280)"
+            echo "- Blender: \`$(../.cache/blender-tools/blender/blender --version | head -1)\`"
+            echo "- Node: \`$(node --version)\`"
+            echo ""
+            echo '```'
+            cat SHA256SUMS.txt
+            echo '```'
+            echo ""
+            echo '```json'
+            cat render_info.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Unggah artifact preview
         uses: actions/upload-artifact@v4
@@ -100,5 +206,10 @@ jobs:
           path: |
             output/preview_*.png
             output/legs.glb
+            output/legs.optimized.glb
             output/legs_processed.blend
+            output/asset_info.json
+            output/preview_info.json
+            output/render_info.json
+            output/SHA256SUMS.txt
           if-no-files-found: error
