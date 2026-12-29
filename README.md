@@ -73,14 +73,15 @@ Sudah jalan:
 
 TODO sebelum produksi:
 
-- [ ] **Tambal punggung kaki** — face sepatu bawaan model dihapus, jadi ada
-      celah/tambalan kasar di punggung kaki; perbaiki manual di Blender
-      (bridge loop mata kaki → punggung kaki), atau pakai kandidat kaki lain.
+- [ ] **Poles punggung kaki manual** — cap kubah prosedural sudah menutup lubang
+      bekas sepatu (tidak lagi ada patch putih), tetapi bentuk jari/punggung kaki
+      masih perlu dihaluskan manual di Blender atau diganti kandidat kaki lain.
 - [ ] **UV khusus per kaki** — saat ini UV atlas bawaan VRM; untuk canvas
       mask garukan di Three.js perlu unwrap silinder per kaki (seam belakang betis).
 - [ ] **Rig kaki** — ekspor saat ini statis. Tambahkan tulang paha–lutut–
       pergelangan–jari (atau pertahankan tulang humanoid VRM) + rapikan bobot lutut.
-- [ ] QA visual trim atas stoking (band bulu), pita, dan lonceng yang digenerate prosedural — periksa dari preview Three.js Actions terbaru.
+- [ ] **Trim atas stoking belum dipakai** — trim prosedural (bulu/Pita/lonceng)
+      dimatikan secara default setelah gagal QA visual; buat manual di Blender bila diperlukan.
 - [ ] Bahan kulit & kain versi Three.js (`MeshPhysicalMaterial` + sheen).
 - [ ] Waktu di Actions: unduhan Blender (±350 MB) dicache; Chromium Playwright
       dipasang per run. Token PAT yang dipakai untuk push repo
