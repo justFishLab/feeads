@@ -60,7 +60,7 @@ async function init() {
   document.body.appendChild(renderer.domElement);
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x211a15);
+  scene.background = new THREE.Color(0xc7b096);
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
@@ -152,10 +152,10 @@ async function init() {
   scene.add(fill, fill.target);
 
   const views = {
-    front: { direction: new THREE.Vector3(0, 0.10, 1), distance: 2.42 },
-    hero: { direction: new THREE.Vector3(0.58, 0.24, 1), distance: 1.92 },
-    side: { direction: new THREE.Vector3(1, 0.10, 0.02), distance: 2.42 },
-    back: { direction: new THREE.Vector3(0, 0.12, -1), distance: 2.42 }
+    front: { direction: new THREE.Vector3(0, 0.10, 1), distance: 2.08 },
+    hero: { direction: new THREE.Vector3(0.58, 0.24, 1), distance: 1.78 },
+    side: { direction: new THREE.Vector3(1, 0.10, 0.02), distance: 2.08 },
+    back: { direction: new THREE.Vector3(0, 0.12, -1), distance: 2.08 }
   };
   const config = views[view] || views.front;
   const target = center.clone();

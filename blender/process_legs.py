@@ -236,12 +236,12 @@ skin_mat = principled_material(
 )
 add_noise_bump(skin_mat, (60, 60, 60), strength=0.12, distance=0.001)
 stocking_mat = principled_material(
-    "Stocking_Red_Preview", (0.30, 0.008, 0.006), roughness=0.42, sheen=0.85
+    "Stocking_Red_Preview", (0.16, 0.004, 0.003), roughness=0.55, sheen=0.9
 )
 add_noise_bump(stocking_mat, (180, 180, 420), strength=0.30, distance=0.0015)
 fur_mat = principled_material("Trim_Fur_White", (0.85, 0.83, 0.80), roughness=1.0, sheen=1.0)
 add_noise_bump(fur_mat, (90, 90, 90), strength=0.55, distance=0.008)
-bow_mat = principled_material("Bow_Red_Velvet", (0.22, 0.005, 0.004), roughness=0.65, sheen=1.0)
+bow_mat = principled_material("Bow_Red_Velvet", (0.16, 0.004, 0.003), roughness=0.7, sheen=1.0)
 bell_mat = principled_material("Bell_Gold", (0.9, 0.45, 0.08), roughness=0.28, metallic=1.0)
 
 stocking_objects = []
@@ -287,7 +287,7 @@ for ob in (leg_objects if INCLUDE_TRIM else []):
         )
         trim = bpy.context.object
         trim.name = f"Trim_Fur_{side}"
-        trim.scale = (rx + 0.003, ry + 0.003, 0.14)
+        trim.scale = (rx + 0.003, ry + 0.003, 0.105)
         trim.data.materials.append(fur_mat)
         trim_objects.append(trim)
 
@@ -298,11 +298,11 @@ for ob in (leg_objects if INCLUDE_TRIM else []):
         for sgn, nm in ((-1, "L"), (1, "R")):
             bpy.ops.mesh.primitive_uv_sphere_add(
                 segments=24, ring_count=12, radius=1.0,
-                location=(cx + sgn * 0.034, front_y - 0.010, bow_z),
+                location=(cx + sgn * 0.023, front_y - 0.010, bow_z),
             )
             loop = bpy.context.object
             loop.name = f"Bow_Loop_{side}_{nm}"
-            loop.scale = (0.037, 0.013, 0.021)
+            loop.scale = (0.025, 0.009, 0.015)
             loop.rotation_euler = (0.0, 0.0, -sgn * 0.45)
             loop.data.materials.append(bow_mat)
             trim_objects.append(loop)
@@ -311,13 +311,13 @@ for ob in (leg_objects if INCLUDE_TRIM else []):
         )
         knot = bpy.context.object
         knot.name = f"Bow_Knot_{side}"
-        knot.scale = (0.015, 0.010, 0.013)
+        knot.scale = (0.011, 0.008, 0.010)
         knot.data.materials.append(bow_mat)
         trim_objects.append(knot)
 
         bpy.ops.mesh.primitive_uv_sphere_add(
-            segments=24, ring_count=12, radius=0.0135,
-            location=(cx, front_y - 0.008, bow_z - 0.038),
+            segments=24, ring_count=12, radius=0.0105,
+            location=(cx, front_y - 0.006, bow_z - 0.030),
         )
         bell = bpy.context.object
         bell.name = f"Bell_{side}"
