@@ -14,7 +14,9 @@ function parseArgs(argv) {
     views: ['front', 'hero', 'side'],
     width: 720,
     height: 1280,
-    timeoutMs: 120000
+    timeoutMs: 120000,
+    stocking: 'red',
+    rub: true
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -30,6 +32,8 @@ function parseArgs(argv) {
     else if (arg === '--width') args.width = Number(next());
     else if (arg === '--height') args.height = Number(next());
     else if (arg === '--timeout-ms') args.timeoutMs = Number(next());
+    else if (arg === '--stocking') args.stocking = next();
+    else if (arg === '--no-rub') args.rub = false;
     else if (arg === '-h' || arg === '--help') args.help = true;
     else throw new Error(`Argumen tidak dikenal: ${arg}`);
   }
@@ -83,7 +87,7 @@ function resolveInsideRoot(urlPath) {
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.help) {
-    console.log('Usage: node preview/render.mjs [--model output/legs.optimized.glb] [--out output] [--views front,hero,side] [--width 720] [--height 1280]');
+    console.log('Usage: node preview/render.mjs [--model output/legs.optimized.glb] [--out output] [--views front,hero,side] [--width 720] [--height 1280] [--stocking red|black] [--no-rub]');
     return;
   }
 
@@ -158,7 +162,7 @@ async function main() {
       });
       page.on('pageerror', (error) => logs.push(`pageerror: ${error.message}`));
 
-      const url = `${baseUrl}/preview/?model=/__model__&view=${encodeURIComponent(view)}`;
+      const url = `${baseUrl}/preview/?model=/__model__&view=${encodeURIComponent(view)}&stocking=${encodeURIComponent(args.stocking)}`;
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: args.timeoutMs });
       await page.waitForFunction(() => window.__previewReady === true || window.__previewError, null, {
         timeout: args.timeoutMs,
@@ -168,11 +172,23 @@ async function main() {
       const previewError = await page.evaluate(() => window.__previewError);
       if (previewError) throw new Error(`Preview ${view} gagal di browser: ${previewError}`);
       const info = await page.evaluate(() => window.__previewInfo);
+      let rubCount = await page.evaluate(() => window.__rubCount || 0).catch(() => 0);
+      if (args.rub && (view === 'front' || view === 'hero')) {
+        const fx = view === 'hero' ? 0.60 : 0.575;
+        await page.mouse.move(args.width * fx, args.height * 0.60);
+        await page.mouse.down();
+        await page.mouse.move(args.width * (fx - 0.035), args.height * 0.70, { steps: 14 });
+        await page.mouse.move(args.width * (fx - 0.015), args.height * 0.76, { steps: 10 });
+        await page.mouse.up();
+        await page.waitForTimeout(350);
+        rubCount = await page.evaluate(() => window.__rubCount || 0).catch(() => rubCount);
+        console.log(`[preview] rub ${view}: ${rubCount} event(s)`);
+      }
       const screenshotPath = path.join(args.out, `preview_${view}.png`);
       await page.screenshot({ path: screenshotPath, fullPage: false });
       const stat = await statSafe(screenshotPath);
       if (!stat?.isFile() || stat.size === 0) throw new Error(`Screenshot ${view} tidak tercipta`);
-      results.push({ view, path: path.basename(screenshotPath), bytes: stat.size, info, logs });
+      results.push({ view, path: path.basename(screenshotPath), bytes: stat.size, rubCount, info, logs });
       console.log(`[preview] ${view} -> ${screenshotPath} (${stat.size} byte) renderer=${info?.renderer || 'unknown'}`);
       await page.close();
     }

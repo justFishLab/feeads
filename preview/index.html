@@ -41,6 +41,8 @@ import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.j
 const params = new URLSearchParams(location.search);
 const view = params.get('view') || 'front';
 const modelUrl = params.get('model') || '/__model__';
+const stockingState = params.get('stocking') || 'red';
+const tearAuto = params.get('tears') !== '0';
 
 window.__previewReady = false;
 window.__previewError = null;
@@ -238,6 +240,21 @@ async function init() {
     const rz = (maxZ - minZ) / 2 + 0.006;
 
     const furGeo = new THREE.TorusGeometry(0.84, 0.16, 14, 64);
+    const furPos = furGeo.attributes.position;
+    const furNorm = furGeo.attributes.normal;
+    for (let i = 0; i < furPos.count; i += 1) {
+      const fx = furPos.getX(i);
+      const fy = furPos.getY(i);
+      const theta = Math.atan2(fy, fx);
+      const d = 0.014 * Math.sin(theta * 37.0) + 0.008 * Math.sin(theta * 91.0 + 1.7);
+      furPos.setXYZ(
+        i,
+        fx + furNorm.getX(i) * d,
+        fy + furNorm.getY(i) * d,
+        furPos.getZ(i) + furNorm.getZ(i) * d
+      );
+    }
+    furGeo.computeVertexNormals();
     furGeo.rotateX(Math.PI / 2);
     const fur = new THREE.Mesh(furGeo, furMaterial);
     fur.name = 'ReferenceFurTrim';
@@ -251,9 +268,9 @@ async function init() {
     bow.position.set(cx, stockingTopY + 0.004, cz + rz + 0.010);
     for (const sgn of [-1, 1]) {
       const loop = new THREE.Mesh(new THREE.TorusGeometry(0.5, 0.16, 10, 28), bowMaterial);
-      loop.position.x = sgn * 0.019;
-      loop.scale.set(0.027, 0.019, 0.030);
-      loop.rotation.z = -sgn * 0.48;
+      loop.position.x = sgn * 0.017;
+      loop.scale.set(0.024, 0.016, 0.012);
+      loop.rotation.z = -sgn * 0.62;
       loop.castShadow = true;
       bow.add(loop);
     }
@@ -261,6 +278,14 @@ async function init() {
     knot.scale.set(0.011, 0.010, 0.008);
     knot.castShadow = true;
     bow.add(knot);
+    for (const sgn of [-1, 1]) {
+      const tail = new THREE.Mesh(new THREE.ConeGeometry(0.009, 0.030, 16), bowMaterial);
+      tail.scale.set(1, 1, 0.35);
+      tail.position.set(sgn * 0.011, -0.018, 0.001);
+      tail.rotation.z = Math.PI + sgn * 0.45;
+      tail.castShadow = true;
+      bow.add(tail);
+    }
     const ribbon = new THREE.Mesh(new THREE.BoxGeometry(0.006, 0.020, 0.003), bowMaterial);
     ribbon.position.set(0, -0.014, 0.002);
     bow.add(ribbon);
@@ -272,81 +297,205 @@ async function init() {
     scene.add(bow);
   }
 
-  let tearPart = null;
-  let tearCenterX = -Infinity;
-  for (const part of legParts) {
-    const b = new THREE.Box3().setFromObject(part);
-    const c = b.getCenter(new THREE.Vector3());
-    if (c.x > tearCenterX) {
-      tearCenterX = c.x;
-      tearPart = part;
+  // --- Stoking sebagai canvas texture pada UV silinder per kaki ---
+  // Lubang digambar dengan destination-out pada alpha map, sehingga yang terlihat
+  // adalah mesh kulit di bawahnya (bukan stiker). Handler gosok menggambar ke
+  // canvas yang sama saat pointer bergerak di atas stoking.
+  const stockingRecords = new Map();
+
+  function makeStockingCanvas(isRightLeg) {
+    const W = 768;
+    const H = 1536;
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d');
+
+    if (stockingState === 'black') {
+      ctx.fillStyle = 'rgba(24, 16, 13, 0.84)';
+    } else {
+      const grad = ctx.createLinearGradient(0, 0, 0, H);
+      grad.addColorStop(0, '#a82633');
+      grad.addColorStop(0.55, '#93202c');
+      grad.addColorStop(1, '#7e1824');
+      ctx.fillStyle = grad;
     }
-  }
-  if (tearPart) {
-    const tearPts = worldPoints(tearPart);
-    function frontPointAt(y) {
-      const near = tearPts.filter((pt) => Math.abs(pt.y - y) < 0.035);
-      if (!near.length) return null;
-      const maxZ = Math.max(...near.map((pt) => pt.z));
-      const front = near.filter((pt) => pt.z > maxZ - 0.012);
-      const x = front.reduce((acc, pt) => acc + pt.x, 0) / front.length;
-      return new THREE.Vector3(x, y, maxZ);
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.globalAlpha = stockingState === 'black' ? 0.08 : 0.10;
+    ctx.strokeStyle = stockingState === 'black' ? '#000000' : '#2b0508';
+    ctx.lineWidth = 1;
+    for (let y = 0; y < H; y += 7) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
     }
-    function jaggedShape(rx, ry, seed) {
-      const shape = new THREE.Shape();
-      const n = 14;
+    ctx.globalAlpha = 0.05;
+    ctx.strokeStyle = '#ffffff';
+    for (let x = 0; x < W; x += 9) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, H);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+
+    function eraseHole(u, v, ru, rv, seed) {
+      const cx = u * W;
+      const cy = (1 - v) * H;
+      const path = new Path2D();
+      const n = 16;
       for (let i = 0; i < n; i += 1) {
         const a = (i / n) * Math.PI * 2;
-        const w = 0.78 + 0.28 * Math.abs(Math.sin(seed + i * 2.7));
-        const x = Math.cos(a) * rx * w;
-        const y = Math.sin(a) * ry * (0.82 + 0.22 * Math.cos(seed + i * 1.9));
-        if (i === 0) shape.moveTo(x, y);
-        else shape.lineTo(x, y);
+        const w = 0.72 + 0.38 * Math.abs(Math.sin(seed + i * 2.39));
+        const x = cx + Math.cos(a) * ru * W * w;
+        const y = cy + Math.sin(a) * rv * H * (0.78 + 0.30 * Math.cos(seed + i * 1.71));
+        if (i === 0) path.moveTo(x, y);
+        else path.lineTo(x, y);
       }
-      shape.closePath();
-      return shape;
+      path.closePath();
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fill(path);
+      ctx.restore();
+      ctx.save();
+      ctx.strokeStyle = stockingState === 'black' ? 'rgba(255, 220, 190, 0.55)' : 'rgba(255, 126, 126, 0.60)';
+      ctx.lineWidth = 2;
+      ctx.stroke(path);
+      ctx.restore();
     }
-    function addTear(y, rx, ry, seed) {
-      const fp = frontPointAt(y);
-      if (!fp) return null;
-      const group = new THREE.Group();
-      group.position.copy(fp).add(new THREE.Vector3(0, 0, 0.0045));
-      const rim = new THREE.Mesh(
-        new THREE.ShapeGeometry(jaggedShape(rx * 1.18, ry * 1.15, seed + 1)),
-        new THREE.MeshStandardMaterial({ color: 0x4a1114, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -1 })
-      );
-      rim.position.z = -0.0007;
-      group.add(rim);
-      const hole = new THREE.Mesh(
-        new THREE.ShapeGeometry(jaggedShape(rx, ry, seed)),
-        new THREE.MeshStandardMaterial({ color: 0xe2a982, roughness: 0.62, polygonOffset: true, polygonOffsetFactor: -2 })
-      );
-      hole.position.z = 0.0004;
-      hole.receiveShadow = true;
-      group.add(hole);
-      scene.add(group);
-      return group;
-    }
-    addTear(floorY + size.y * 0.40, 0.020, 0.030, 1.7);
-    addTear(floorY + size.y * 0.20, 0.013, 0.020, 4.1);
 
-    const fp = frontPointAt(floorY + size.y * 0.40);
-    if (fp) {
-      const ladder = new THREE.Group();
-      ladder.position.copy(fp).add(new THREE.Vector3(0, -0.035, 0.006));
-      const dark = new THREE.MeshStandardMaterial({ color: 0x2a0a0c, roughness: 0.8 });
-      for (const sgn of [-1, 1]) {
-        const rail = new THREE.Mesh(new THREE.BoxGeometry(0.0016, 0.115, 0.0012), dark);
-        rail.position.set(sgn * 0.009, -0.057, 0);
-        ladder.add(rail);
+    function eraseRun(u, v, length, rungs) {
+      const x = u * W;
+      const y = (1 - v) * H;
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.strokeStyle = 'rgba(0, 0, 0, 1)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x - 8, y);
+      ctx.lineTo(x - 8, y + length);
+      ctx.moveTo(x + 8, y);
+      ctx.lineTo(x + 8, y + length);
+      ctx.stroke();
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < rungs; i += 1) {
+        const ry = y + 8 + (i * (length - 16)) / Math.max(1, rungs - 1);
+        ctx.moveTo(x - 8, ry);
+        ctx.lineTo(x + 8, ry);
       }
-      for (let i = 0; i < 7; i += 1) {
-        const rung = new THREE.Mesh(new THREE.BoxGeometry(0.019, 0.0016, 0.0012), dark);
-        rung.position.set(0, -0.012 - i * 0.016, 0.0005);
-        ladder.add(rung);
-      }
-      scene.add(ladder);
+      ctx.stroke();
+      ctx.restore();
     }
+
+    if (tearAuto) {
+      if (isRightLeg) {
+        eraseHole(0.5, 0.42, 0.052, 0.040, 1.7);
+        eraseRun(0.5, 0.40, 250, 10);
+        eraseHole(0.5, 0.205, 0.028, 0.024, 4.1);
+      } else {
+        eraseHole(0.5, 0.35, 0.018, 0.022, 2.9);
+        eraseRun(0.5, 0.34, 110, 6);
+      }
+    }
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.wrapS = THREE.RepeatWrapping;
+    texture.wrapT = THREE.ClampToEdgeWrapping;
+    texture.anisotropy = 4;
+    return { canvas, ctx, texture, W, H };
+  }
+
+  for (const part of legParts) {
+    const partBox = new THREE.Box3().setFromObject(part);
+    const partCenter = partBox.getCenter(new THREE.Vector3());
+    const minY = partBox.min.y;
+    const maxY = partBox.max.y;
+    const posAttr = part.geometry.attributes.position;
+    const uvArr = new Float32Array(posAttr.count * 2);
+    const wp = new THREE.Vector3();
+    part.updateWorldMatrix(true, false);
+    for (let i = 0; i < posAttr.count; i += 1) {
+      wp.fromBufferAttribute(posAttr, i).applyMatrix4(part.matrixWorld);
+      const theta = Math.atan2(wp.x - partCenter.x, wp.z - partCenter.z);
+      let u = 0.5 + theta / (Math.PI * 2);
+      u = ((u % 1) + 1) % 1;
+      const v = THREE.MathUtils.clamp((wp.y - minY) / Math.max(0.0001, maxY - minY), 0, 1);
+      uvArr[i * 2] = u;
+      uvArr[i * 2 + 1] = v;
+    }
+    part.geometry.setAttribute('uv', new THREE.BufferAttribute(uvArr, 2));
+    part.geometry.attributes.uv.needsUpdate = true;
+
+    const record = makeStockingCanvas(partCenter.x > center.x);
+    stockingRecords.set(part.uuid, record);
+    const cloneForPart = (mat) => {
+      if (!mat || !(mat.name || '').includes('Stocking')) return mat;
+      const cloned = mat.clone();
+      cloned.map = record.texture;
+      cloned.color.set(0xffffff);
+      cloned.transparent = true;
+      cloned.opacity = stockingState === 'black' ? 0.96 : 1;
+      cloned.alphaTest = 0.32;
+      cloned.depthWrite = true;
+      cloned.needsUpdate = true;
+      return cloned;
+    };
+    part.material = Array.isArray(part.material)
+      ? part.material.map(cloneForPart)
+      : cloneForPart(part.material);
+  }
+
+  window.__rubCount = 0;
+  window.__stockingRubReady = stockingRecords.size > 0;
+  try {
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    function rubHole(record, u, v) {
+      const { ctx, W, H } = record;
+      const cx = u * W;
+      const cy = (1 - v) * H;
+      const path = new Path2D();
+      const n = 10;
+      for (let i = 0; i < n; i += 1) {
+        const a = (i / n) * Math.PI * 2;
+        const rr = 0.75 + Math.random() * 0.45;
+        const x = cx + Math.cos(a) * 13 * rr;
+        const y = cy + Math.sin(a) * 18 * rr;
+        if (i === 0) path.moveTo(x, y);
+        else path.lineTo(x, y);
+      }
+      path.closePath();
+      ctx.save();
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fill(path);
+      ctx.restore();
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 126, 126, 0.50)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke(path);
+      ctx.restore();
+      record.texture.needsUpdate = true;
+      window.__rubCount += 1;
+    }
+    function onRub(event) {
+      if (event.type === 'pointermove' && event.buttons !== 1) return;
+      const rect = renderer.domElement.getBoundingClientRect();
+      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -(((event.clientY - rect.top) / rect.height) * 2 - 1);
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(legParts, false);
+      if (!hits.length || !hits[0].uv) return;
+      const record = stockingRecords.get(hits[0].object.uuid);
+      if (record) rubHole(record, hits[0].uv.x, hits[0].uv.y);
+    }
+    renderer.domElement.addEventListener('pointerdown', onRub);
+    renderer.domElement.addEventListener('pointermove', onRub);
+  } catch (error) {
+    console.error('Rub handler gagal dipasang', error);
   }
 
   const views = {
